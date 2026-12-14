@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>محاكاة روبوت ثلاثي الأبعاد</title>
+  <meta name="description" content="A 3D robot simulation in Arabic, built from cubes with raw WebGL and hand-written 4×4 matrices. You pose joints, drag its hands (inverse kinematics), play animations, and run a small factory where it plans paths with A* and carries crates from conveyors to pads. Has a guided presentation and a robot-eye camera. White and orange robot in a teal hall.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Alexandria:wght@500;700;800&family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+  <header class="top">
+    <h1>محاكاة روبوت ثلاثي الأبعاد</h1>
+    <div class="tools" role="group" aria-label="أدوات العرض">
+      <button type="button" id="present" class="main">اعرض المشروع</button>
+      <button type="button" id="pov-btn" title="كاميرا الروبوت" aria-label="كاميرا الروبوت"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h12v10H3zM15 11l6-3v8l-6-3z"/></svg></button>
+      <button type="button" id="sound-btn" title="الصوت" aria-label="الصوت"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9zM16.5 8.5a5 5 0 0 1 0 7M19 6a9 9 0 0 1 0 12"/></svg></button>
+      <button type="button" id="panel-btn" title="إخفاء لوحة التحكم" aria-label="إخفاء لوحة التحكم" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v14H3zM15 5v14"/></svg></button>
+      <button type="button" id="full-btn" title="ملء الشاشة" aria-label="ملء الشاشة"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg></button>
+    </div>
+  </header>
+
+  <!-- ============================ المحاكاة ============================ -->
+  <main id="view-sim" class="sim">
+
+    <section class="stage" aria-label="مشهد الروبوت">
+      <canvas id="glcanvas" tabindex="0" aria-label="روبوت ثلاثي الأبعاد: اسحبي للفّ الكاميرا، واضغطي على أي جزء لاختياره أو على الأرض عشان يمشي لها"></canvas>
+      <p id="fatal" class="fatal" hidden></p>
+
+      <div id="tag" class="tag" aria-hidden="true"></div>
+
+      <div id="pov" class="pov"><span>كاميرا الروبوت</span></div>
+    </section>
+
+    <!-- تحت المشهد عشان مفيش حاجة تغطي الروبوت -->
+    <div class="dock">
+      <div class="status" role="status" aria-live="polite">
+        <span id="st-text">واقف ومستني أوامر</span>
+      </div>
+      <dl class="telemetry" dir="ltr" aria-label="قراءات المحاكاة">
+        <div><dt>x , z</dt><dd id="tm-pos">0.0 , 0.0</dd></div>
+        <div><dt>speed</dt><dd id="tm-speed">0.0</dd></div>
+        <div><dt>cubes</dt><dd id="tm-cubes">0</dd></div>
+        <div><dt>fps</dt><dd id="tm-fps">0</dd></div>
+      </dl>
+      <div class="cams" role="group" aria-label="زوايا الكاميرا">
+        <button type="button" data-cam="hero">زاوية</button>
+        <button type="button" data-cam="front">قدام</button>
+        <button type="button" data-cam="side">جنب</button>
+        <button type="button" data-cam="back">ورا</button>
+        <button type="button" data-cam="topv">فوق</button>
+        <button type="button" data-cam="wide">المصنع</button>
+      </div>
+    </div>
+
+    <section id="tour" class="tour" aria-label="العرض التقديمي" hidden>
+      <div class="bar"><i id="tour-bar"></i></div>
+      <div class="say" aria-live="polite">
+        <h2 id="tour-title"></h2>
+        <p id="tour-text"></p>
+      </div>
+      <div class="nav">
+        <span id="tour-count"></span>
+        <button type="button" id="tour-auto" aria-pressed="true">تلقائي</button>
+        <button type="button" id="tour-prev">السابق</button>
+        <button type="button" id="tour-next" class="main">التالي</button>
+        <button type="button" id="tour-exit">خروج</button>
+      </div>
+    </section>
+
+    <aside class="panel" aria-label="لوحة التحكم">
+      <div class="tabs" role="tablist" aria-label="أدوات التحكم">
+        <button type="button" role="tab" id="tab-move"   aria-controls="pane-move">الحركة</button>
+        <button type="button" role="tab" id="tab-joints" aria-controls="pane-joints">المفاصل</button>
+        <button type="button" role="tab" id="tab-matrix" aria-controls="pane-matrix">المصفوفات</button>
+        <button type="button" role="tab" id="tab-scene"  aria-controls="pane-scene">المشهد</button>
+      </div>
+
+      <!-- الحركة والمهام -->
+      <div class="pane" role="tabpanel" id="pane-move" aria-labelledby="tab-move">
+        <section class="mission">
+          <h2>مهمة نقل الصناديق</h2>
+          <p>الروبوت بيمشي لكل صندوق، يشيله، ويحطه على المنصة اللي بنفس لونه.</p>
+          <ul id="crate-list" class="crates"></ul>
+          <div class="row">
+            <button type="button" id="mission" class="main">ابدأ المهمة</button>
+            <button type="button" id="scatter">بعتر الصناديق</button>
+          </div>
+          <label class="check"><input type="checkbox" id="endless"> <span>خط إنتاج مستمر: صناديق جديدة على السيور</span></label>
+        </section>
+
+        <section>
+          <h2>حركات جاهزة</h2>
+          <div id="clips" class="grid3"></div>
+        </section>
+
+        <section>
+          <h2>سوقيه بنفسك</h2>
+          <div class="drive">
+            <div class="pad" role="group" aria-label="أزرار القيادة">
+              <button type="button" data-drive="KeyW" class="up"    aria-label="قدام">▲</button>
+              <button type="button" data-drive="KeyA" class="left"  aria-label="شمال">◀</button>
+              <button type="button" data-drive="KeyS" class="down"  aria-label="ورا">▼</button>
+              <button type="button" data-drive="KeyD" class="right" aria-label="يمين">▶</button>
+            </div>
+            <div class="stack-btns">
+              <button type="button" id="grab">شيل أقرب صندوق</button>
+              <button type="button" id="halt">قف</button>
+            </div>
+          </div>
+          <p class="hint">من الكيبورد: <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> أو الأسهم، <kbd>Shift</kbd> للجري، <kbd>Space</kbd> للقفز، <kbd>E</kbd> للشيل والتنزيل. أو اضغطي على الأرض وهو يروح لوحده.</p>
+        </section>
+
+        <section>
+          <h2>استوديو الحركة</h2>
+          <p>ظبطي المفاصل، سجّلي الوضعية، وبعدين شغّلي الوضعيات ورا بعض كأنها رقصة.</p>
+          <ol id="frames" class="frames"></ol>
+          <div class="row">
+            <button type="button" id="kf-play" class="main">شغّل الحركة</button>
+            <button type="button" id="kf-add">سجّل الوضعية</button>
+            <button type="button" id="kf-clear">امسح الكل</button>
+          </div>
+          <div id="kf-speed"></div>
+        </section>
+      </div>
+
+      <!-- المفاصل -->
+      <div class="pane" role="tabpanel" id="pane-joints" aria-labelledby="tab-joints" hidden>
+        <section>
+          <h2>اختاري المفصل</h2>
+          <p>أو اضغطي على الجزء في المشهد، أو امسكي إيد الروبوت واسحبيها وهو يحسب زوايا الدراع لوحده. اليمين والشمال هنا يمين وشمال الروبوت.</p>
+          <div id="joint-map" class="jmap"></div>
+        </section>
+        <section>
+          <h2 id="joint-name"></h2>
+          <div id="dofs"></div>
+          <label class="check"><input type="checkbox" id="mirror"> <span>نفس الحركة للناحية التانية</span></label>
+        </section>
+        <section>
+          <h2>الروبوت كله</h2>
+          <div id="body-sliders"></div>
+        </section>
+        <section>
+          <h2>وضعيات جاهزة</h2>
+          <div id="poses" class="grid3"></div>
+          <div class="row">
+            <button type="button" id="undo">تراجع</button>
+            <button type="button" id="redo">إعادة</button>
+            <button type="button" id="reset" class="danger">إعادة الضبط</button>
+          </div>
+        </section>
+      </div>
+
+      <!-- المصفوفات الحيّة -->
+      <div class="pane" role="tabpanel" id="pane-matrix" aria-labelledby="tab-matrix" hidden>
+        <section>
+          <h2>مصفوفات <span id="mx-name"></span></h2>
+          <p>الأرقام دي حيّة: حرّكي المفصل وشوفيها بتتغير. لون كل عمود هو لون المحور المرسوم على الروبوت.</p>
+          <p class="chain" id="mx-chain" dir="ltr"></p>
+          <div id="matrices"></div>
+        </section>
+        <section>
+          <h2>عرض المحاور</h2>
+          <label class="check"><input type="checkbox" id="gizmo" checked> <span>ارسم محاور المفصل المختار</span></label>
+        </section>
+      </div>
+
+      <!-- المشهد -->
+      <div class="pane" role="tabpanel" id="pane-scene" aria-labelledby="tab-scene" hidden>
+        <section>
+          <h2>طريقة العرض</h2>
+          <div id="modes" class="grid2"></div>
+        </section>
+        <section>
+          <h2>المكان</h2>
+          <div id="envs" class="grid3"></div>
+        </section>
+        <section>
+          <h2>لون الروبوت</h2>
+          <div id="skins" class="skins"></div>
+        </section>
+        <section>
+          <h2>الشكل</h2>
+          <div id="shape-sliders"></div>
+        </section>
+        <section>
+          <h2>النور والكاميرا</h2>
+          <div id="light-sliders"></div>
+          <label class="check"><input type="checkbox" id="ortho"> <span>إسقاط متوازي (Orthographic)</span></label>
+          <label class="check"><input type="checkbox" id="shadows" checked> <span>الضل</span></label>
+          <label class="check"><input type="checkbox" id="reflect" checked> <span>انعكاس الأرض</span></label>
+          <label class="check"><input type="checkbox" id="bloom" checked> <span>توهج اللمبات (Bloom)</span></label>
+          <label class="check"><input type="checkbox" id="spin"> <span>الكاميرا تلف لوحدها</span></label>
+        </section>
+      </div>
+    </aside>
+  </main>
+
+  <script src="script.js"></script>
+</body>
+</html>
